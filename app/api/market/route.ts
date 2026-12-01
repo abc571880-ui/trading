@@ -5,7 +5,7 @@ import { PAIRS, type Candle } from "@/lib/analysis";
 export const dynamic = "force-dynamic";
 
 // جربي هون - هاد الرقم هلأ بيأثر على كل المصادر
-const XAU_OFFSET = -41.0;
+const XAU_OFFSET = -45.0;
 
 const TF: Record<string, { interval: string; granularity: number; mins: number; agg: number }> = {
   "5M": { interval: "5m", granularity: 300, mins: 5, agg: 1 },
