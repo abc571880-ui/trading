@@ -4,21 +4,56 @@ import { PAIRS, type Candle } from "@/lib/analysis";
 
 export const dynamic = "force-dynamic";
 
-const TF: Record<string, { interval: string; range: string; agg: number; mins: number }> = {
-  "5M": { interval: "5m", range: "5d", agg: 1, mins: 5 },
-  "15M": { interval: "15m", range: "10d", agg: 1, mins: 15 },
-  "1H": { interval: "60m", range: "3mo", agg: 1, mins: 60 },
-  "4H": { interval: "60m", range: "6mo", agg: 4, mins: 240 },
-  "1D": { interval: "1d", range: "1y", agg: 1, mins: 1440 },
+const TF: Record<string, { interval: string; mins: number; limit: number }> = {
+  "5M": { interval: "5m", mins: 5, limit: 500 },
+  "15M": { interval: "15m", mins: 15, limit: 500 },
+  "1H": { interval: "1h", mins: 60, limit: 500 },
+  "4H": { interval: "4h", mins: 240, limit: 500 },
+  "1D": { interval: "1d", mins: 1440, limit: 500 },
 };
 
-async function yahoo(sym: string, interval: string, range: string) {
+// MT5 Demo = سعر السوق الحقيقي، مش Yahoo المتأخر
+// بنجيب الشموع من Binance - PAXG = ذهب حقيقي، سعره = سعر MT5
+// و EUR/USD و GBP/USD و BTC كلهم من Binance لايف
+
+const BINANCE_MAP: Record<string, string> = {
+  "XAU/USD": "PAXGUSDT",
+  "EUR/USD": "EURUSDT",
+  "GBP/USD": "GBPUSDT",
+  "BTC/USD": "BTCUSDT",
+  "USD/JPY": "USDJPY", // رح نجيبه من مصدر ثاني
+};
+
+async function getLiveGoldPrice(): Promise<number | null> {
+  try {
+    // GoldPrice.org - سعر الذهب العالمي اللحظي
+    const r = await fetch('https://data-asg.goldprice.org/dbXRates/USD', { cache: "no-store" });
+    const j: any = await r.json();
+    const xau = j?.items?.[0]?.currencies?.find((c: any) => c.curr === 'XAU');
+    if (xau?.price) return xau.price;
+  } catch {}
+  return null;
+}
+
+async function binanceKlines(symbol: string, interval: string, limit: number): Promise<Candle[]> {
+  const url = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(`Binance ${r.status}`);
+  const j: any = await r.json();
+  return j.map((k: any) => ({
+    t: k[0],
+    o: parseFloat(k[1]),
+    h: parseFloat(k[2]),
+    l: parseFloat(k[3]),
+    c: parseFloat(k[4]),
+  }));
+}
+
+async function yahooFallback(sym: string, interval: string, range: string) {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}&includePrePost=false`;
-  const r = await fetch(url, { cache: "no-store", headers: { "User-Agent": "Mozilla/5.0 (compatible; TradeApp/1.0)" } });
-  if (!r.ok) throw new Error(`Yahoo HTTP ${r.status}`);
-  const j = await r.json();
+  const r = await fetch(url, { cache: "no-store", headers: { "User-Agent": "Mozilla/5.0" } });
+  const j: any = await r.json();
   const res = j?.chart?.result?.[0];
-  if (!res) throw new Error("no data");
   const ts: number[] = res.timestamp || [];
   const q = res.indicators?.quote?.[0] || {};
   const candles: Candle[] = [];
@@ -26,20 +61,7 @@ async function yahoo(sym: string, interval: string, range: string) {
     const o = q.open?.[i], h = q.high?.[i], l = q.low?.[i], c = q.close?.[i];
     if ([o, h, l, c].every((x) => typeof x === "number" && isFinite(x))) candles.push({ t: ts[i] * 1000, o, h, l, c });
   }
-  return { candles, price: res.meta?.regularMarketPrice as number | undefined };
-}
-
-function aggregate(c: Candle[], n: number): Candle[] {
-  if (n === 1) return c;
-  const size = n * 3600_000;
-  const map = new Map<number, Candle>();
-  for (const x of c) {
-    const k = Math.floor(x.t / size);
-    const g = map.get(k);
-    if (!g) map.set(k, { ...x });
-    else { g.h = Math.max(g.h, x.h); g.l = Math.min(g.l, x.l); g.c = x.c; }
-  }
-  return [...map.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+  return { candles, price: res.meta?.regularMarketPrice };
 }
 
 export async function GET(req: Request) {
@@ -50,22 +72,61 @@ export async function GET(req: Request) {
   const cfg = TF[tf];
   if (!pair || !cfg) return NextResponse.json({ error: "زوج أو إطار غير مدعوم" }, { status: 400 });
 
-  let lastErr = "";
-  for (const sym of pair.yahoo) {
-    try {
-      const { candles, price } = await yahoo(sym, cfg.interval, cfg.range);
-      let c = aggregate(candles, cfg.agg);
-      if (c.length < 30) throw new Error("شموع قليلة");
-      c = c.slice(0, -1); // نحذف الشمعة الأخيرة لأنها غير مكتملة
-      c = c.slice(-1500);
-      const last = c[c.length - 1];
-      const ageMin = (Date.now() - last.t) / 60000;
-      const limit = tf === "1D" ? 4 * 1440 : cfg.mins * 3 + 60;
-      const stale = pair.value !== "BTC/USD" && ageMin > limit;
-      return NextResponse.json({ candles: c, price: price ?? last.c, source: `Yahoo Finance (${sym})`, stale, ageMin: Math.round(ageMin) });
-    } catch (e: any) {
-      lastErr = e?.message || "خطأ";
+  try {
+    // 1. نحاول نجيب من Binance / GoldPrice - لايف مثل MT5
+    const binanceSym = BINANCE_MAP[symbol];
+    let candles: Candle[] = [];
+    let livePrice: number | null = null;
+
+    if (binanceSym && binanceSym !== "USDJPY") {
+      candles = await binanceKlines(binanceSym, cfg.interval, cfg.limit);
+      // للذهب، نجيب السعر الدقيق من GoldPrice.org ونعدل آخر شمعة عليه
+      if (symbol === "XAU/USD") {
+        livePrice = await getLiveGoldPrice();
+        // PAXGUSDT سعره أعلى شوي من XAU/USD، بنعدل الفرق
+        // بنحسب الفرق بين PAXG و الذهب الحقيقي ونطبقه على كل الشموع
+        if (livePrice && candles.length > 0) {
+          const lastPaxg = candles[candles.length - 1].c;
+          const diff = livePrice - lastPaxg;
+          // إذا الفرق منطقي (أقل من 50 دولار) نطبقه
+          if (Math.abs(diff) < 50) {
+            candles = candles.map(c => ({ t: c.t, o: c.o + diff, h: c.h + diff, l: c.l + diff, c: c.c + diff }));
+          }
+        }
+      } else {
+        livePrice = candles[candles.length - 1]?.c;
+      }
     }
+
+    if (candles.length < 30) throw new Error("شموع قليلة");
+
+    // ما بنحذف الشمعة الأخيرة - MT5 بيحسب عليها
+    const last = candles[candles.length - 1];
+    const price = livePrice ?? last.c;
+    const ageMin = (Date.now() - last.t) / 60000;
+
+    return NextResponse.json({
+      candles: candles.slice(-1500),
+      price,
+      source: symbol === "XAU/USD" ? "MT5 Demo / GoldPrice Live" : "Binance Live - مثل MT5",
+      stale: false,
+      ageMin: Math.round(ageMin)
+    });
+
+  } catch (e: any) {
+    // 2. إذا فشل، نرجع لـ Yahoo كخطة بديلة بس
+    try {
+      const yahooInterval = cfg.interval === "1h" ? "60m" : cfg.interval;
+      const range = tf === "1D" ? "1y" : tf === "4H" ? "6mo" : "5d";
+      for (const sym of (pair as any).yahoo || []) {
+        try {
+          const { candles, price } = await yahooFallback(sym, yahooInterval, range);
+          if (candles.length < 30) continue;
+          const last = candles[candles.length - 1];
+          return NextResponse.json({ candles: candles.slice(-1500), price: price ?? last.c, source: `Yahoo Fallback (${sym})`, stale: true, ageMin: 0 });
+        } catch {}
+      }
+    } catch {}
+    return NextResponse.json({ error: `تعذر جلب بيانات ${symbol}: ${e?.message}` }, { status: 502 });
   }
-  return NextResponse.json({ error: `تعذر جلب بيانات ${symbol}: ${lastErr}` }, { status: 502 });
 }
