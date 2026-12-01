@@ -5,7 +5,6 @@ import { PAIRS, STRAT_OPTIONS, analyze, type Analysis, type Pair } from "@/lib/a
 const HTF: Record<string, string | null> = { "5M": "15M", "15M": "1H", "1H": "4H", "4H": "1D", "1D": null };
 const TFS: [string, string][] = [["5M", "⚡ 5 دقايق"], ["15M", "⚡ 15 دقيقة"], ["1H", "🚀 ساعة"], ["4H", "📈 4 ساعات"], ["1D", "📅 يومي"]];
 
-// MT5 Demo = OANDA على TradingView - نفس السعر
 const TV_SYMBOL: Record<string, string> = {
   "XAU/USD": "OANDA:XAUUSD",
   "EUR/USD": "OANDA:EURUSD",
@@ -14,13 +13,7 @@ const TV_SYMBOL: Record<string, string> = {
   "USD/JPY": "OANDA:USDJPY",
 };
 
-const TV_INTERVAL: Record<string, string> = {
-  "5M": "5",
-  "15M": "15",
-  "1H": "60",
-  "4H": "240",
-  "1D": "D",
-};
+const TV_INTERVAL: Record<string, string> = { "5M": "5", "15M": "15", "1H": "60", "4H": "240", "1D": "D" };
 
 type Full = Analysis & { news: any; source: string; blocked: string | null };
 
@@ -39,75 +32,50 @@ async function runAnalysis(pair: Pair, tf: string, strat: string): Promise<Full>
     htfTf ? getJSON(`/api/market?symbol=${q}&tf=${htfTf}`).catch(() => null) : Promise.resolve(null),
     getJSON(`/api/news?symbol=${q}`).catch(() => null),
   ]);
-  const block: string | null = mk.stale
-    ? `⏸️ السوق غالباً مغلق (آخر شمعة قبل ${Math.round(mk.ageMin / 60)} ساعة)`
-    : nw?.blackout ?? null;
+  const block: string | null = mk.stale ? `⏸️ السوق غالباً مغلق` : nw?.blackout ?? null;
   const a = analyze(pair, tf, htfTf, mk.candles, mk.price, hk?.candles ?? null, nw?.bias ?? 0, block, strat);
   return { ...a, news: nw, source: mk.source, blocked: block };
 }
 
 const rank = (x: Full) => (x.type === "WAIT" ? -1 : x.strength);
 
-// --- شارت TradingView - نفس شارت MT5 ---
 function TradingViewChart({ pairVal, tf }: { pairVal: string; tf: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-
+  const containerId = useRef(`tv_${Math.random().toString(36).slice(2)}`);
   useEffect(() => {
-    const load = () => {
-      if (!ref.current || !(window as any).TradingView) return;
-      ref.current.innerHTML = "";
-      const div = document.createElement("div");
-      div.style.height = "380px";
-      ref.current.appendChild(div);
+    const symbol = TV_SYMBOL[pairVal] || "OANDA:XAUUSD";
+    const interval = TV_INTERVAL[tf] || "15";
+    const createWidget = () => {
+      const el = document.getElementById(containerId.current);
+      if (!el) return;
+      el.innerHTML = "";
+      // @ts-ignore
       new (window as any).TradingView.widget({
         autosize: true,
-        symbol: TV_SYMBOL[pairVal] || "OANDA:XAUUSD",
-        interval: TV_INTERVAL[tf] || "15",
+        symbol: symbol,
+        interval: interval,
         timezone: "Asia/Hebron",
         theme: "dark",
         style: "1",
         locale: "ar",
         toolbar_bg: "#131a2e",
         enable_publishing: false,
-        hide_top_toolbar: false,
-        save_image: false,
-        container_id: div.id,
-        // بنعطيه id عشان يشتغل
-        container: div,
-      });
-      // TradingView بيحتاج container_id - بنحط id يدوي
-      div.id = "tv_" + Date.now();
-      // إعادة إنشاء بعد ما نحط id
-      new (window as any).TradingView.widget({
-        autosize: true,
-        symbol: TV_SYMBOL[pairVal] || "OANDA:XAUUSD",
-        interval: TV_INTERVAL[tf] || "15",
-        timezone: "Asia/Hebron",
-        theme: "dark",
-        style: "1",
-        locale: "ar",
-        container_id: div.id,
+        container_id: containerId.current,
       });
     };
-
     if (!(window as any).TradingView) {
       const s = document.createElement("script");
       s.src = "https://s3.tradingview.com/tv.js";
-      s.onload = load;
+      s.onload = () => setTimeout(createWidget, 100);
       document.head.appendChild(s);
-    } else {
-      load();
-    }
+    } else { createWidget(); }
   }, [pairVal, tf]);
-
   return (
     <div className="bg-[#131a2e] rounded-2xl p-2 mt-4 overflow-hidden">
       <div className="flex justify-between items-center px-2 py-1">
         <span className="text-sm font-bold">📊 شارت لايف - مثل MT5 (OANDA)</span>
         <span className="text-xs text-green-400">● LIVE</span>
       </div>
-      <div ref={ref} className="w-full h-[380px] rounded-xl overflow-hidden" />
-      <p className="text-[11px] text-gray-500 text-center mt-1">الشارت من TradingView - OANDA = نفس سعر MT5 Demo، فرق 1-2$ بالكتير</p>
+      <div id={containerId.current} className="w-full h-[380px] rounded-xl overflow-hidden" />
     </div>
   );
 }
@@ -125,7 +93,6 @@ export default function Page() {
   const [failed, setFailed] = useState(0);
   const [livePrice, setLivePrice] = useState<number | null>(null);
 
-  // سعر لايف كل 10 ثواني - مثل MT5
   useEffect(() => {
     let stop = false;
     const fetchPrice = async () => {
@@ -170,15 +137,12 @@ export default function Page() {
   return (
     <div className="p-4 max-w-2xl mx-auto bg-[#0a0f1e] min-h-screen text-white" dir="rtl">
       <h1 className="text-2xl font-bold text-center">⚡ محلل التداول - بيانات حقيقية + أخبار</h1>
-      <p className="text-gray-400 text-xs text-center mb-4">أداة تحليل فني، مو توصية مالية. التداول فيه مخاطرة خسارة رأس المال.</p>
-
-      {/* سعر لايف مثل MT5 */}
+      <p className="text-gray-400 text-xs text-center mb-4">أداة تحليل فني، مو توصية مالية.</p>
       <div className="bg-[#131a2e] rounded-2xl p-3 text-center mb-3 border border-yellow-500/30">
         <p className="text-xs text-gray-400">{pairVal} - سعر لايف (مطابق لـ MT5 Demo)</p>
         <p className="text-3xl font-bold text-yellow-400">{livePrice ? livePrice.toFixed(2) : "جار التحميل..."}</p>
         <p className="text-[11px] text-green-400">● LIVE - يتحدث كل 10 ثواني</p>
       </div>
-
       <div className="bg-[#131a2e] p-4 rounded-2xl space-y-3">
         <select value={pairVal} onChange={(e) => setPairVal(e.target.value)} className="w-full bg-[#0a0f1e] border border-white/20 rounded-xl p-3">
           {PAIRS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
@@ -198,12 +162,8 @@ export default function Page() {
           {scanning ? `⏳ مسح ${progress}/${PAIRS.length}...` : `📡 امسح كل الأزواج (${PAIRS.length}) ورتّبها`}
         </button>
       </div>
-
-      {/* الشارت الجديد */}
       <TradingViewChart pairVal={pairVal} tf={tf} />
-
       {err && <p className="text-red-400 text-center mt-3 text-sm">{err}</p>}
-
       {scan.length > 0 && (
         <div className="bg-[#131a2e] rounded-2xl p-3 mt-4">
           <p className="text-sm text-gray-300 mb-2">نتيجة المسح ({tf}){failed > 0 && ` - فشل ${failed}`}</p>
@@ -218,12 +178,8 @@ export default function Page() {
           </div>
         </div>
       )}
-
       {res && <Result r={res} color={color} f={f} />}
-
-      {res && (
-        <button onClick={() => run()} className="w-full bg-yellow-500 text-black font-bold py-3 rounded-xl mt-3">🔄 حدّث التحليل</button>
-      )}
+      {res && (<button onClick={() => run()} className="w-full bg-yellow-500 text-black font-bold py-3 rounded-xl mt-3">🔄 حدّث التحليل</button>)}
     </div>
   );
 }
@@ -236,13 +192,8 @@ function Result({ r, color, f }: { r: Full; color: (t: string) => string; f: (v:
         <b>{r.pair} - {r.tf}</b>
         <span className={`font-bold text-lg ${color(r.type)}`}>{r.type === "WAIT" ? "⏸️ انتظار" : `${r.type} 🔥 ${r.strength}%`}</span>
       </div>
-      <p className="text-xs text-gray-400">
-        السعر: {r.price} | ATR: {r.atr.toFixed(r.dec)} | آخر شمعة مغلقة: {new Date(r.lastCandle).toLocaleString("ar-EG")} | المصدر: {r.source}
-      </p>
-      <p className="text-xs text-gray-500">"القوة" = مدى توافق الإشارات، مو احتمال ربح.</p>
-
+      <p className="text-xs text-gray-400">السعر: {r.price} | ATR: {r.atr.toFixed(r.dec)} | المصدر: {r.source}</p>
       {r.waitReason && <div className="bg-yellow-500/10 border border-yellow-500/40 text-yellow-300 text-sm rounded-xl p-3">{r.waitReason}</div>}
-
       {r.type !== "WAIT" && (
         <div className="bg-black/50 p-3 rounded-xl space-y-2 text-center">
           <div className="bg-white/10 p-2 rounded-xl">🎯 الدخول: <b>{r.entry}</b></div>
@@ -250,10 +201,8 @@ function Result({ r, color, f }: { r: Full; color: (t: string) => string; f: (v:
           <div className="bg-green-500/10 p-2 rounded-xl">✅ TP1 (1R): <b>{r.tp1}</b></div>
           <div className="bg-green-500/10 p-2 rounded-xl">✅ TP2 (2R): <b>{r.tp2}</b></div>
           <div className="bg-green-500/15 p-2 rounded-xl text-green-400">🏆 TP3 (3R): <b>{r.tp3}</b></div>
-          <p className="text-xs text-gray-400">الوقف مبني على آخر قاع/قمة + ATR. خاطر بـ 1% أو أقل من رصيدك للصفقة.</p>
         </div>
       )}
-
       <div>
         <p className="text-sm font-bold mb-1">الاستراتيجيات</p>
         <div className="space-y-1">
@@ -261,56 +210,13 @@ function Result({ r, color, f }: { r: Full; color: (t: string) => string; f: (v:
             <div key={v.id} className="bg-black/30 rounded-lg p-2 text-xs">
               <div className="flex justify-between">
                 <span>{v.name}</span>
-                <span className={v.score > 0.2 ? "text-green-400" : v.score < -0.2 ? "text-red-400" : "text-gray-400"}>
-                  {v.score > 0.2 ? "شراء" : v.score < -0.2 ? "بيع" : "محايد"} ({v.score.toFixed(2)})
-                </span>
+                <span className={v.score > 0.2 ? "text-green-400" : v.score < -0.2 ? "text-red-400" : "text-gray-400"}>{v.score > 0.2 ? "شراء" : v.score < -0.2 ? "بيع" : "محايد"} ({v.score.toFixed(2)})</span>
               </div>
               <p className="text-gray-400">{v.why}</p>
             </div>
           ))}
         </div>
-        <p className="text-xs text-gray-400 mt-2">
-          {r.htf ? `الاتجاه على ${r.htf.tf}: ${r.htf.label} | ` : ""}
-          الأخبار: {nb > 0.15 ? "داعمة للشراء" : nb < -0.15 ? "داعمة للبيع" : "محايدة"} | النتيجة الكلية: {r.total.toFixed(2)}
-        </p>
       </div>
-
-      <div className="bg-black/30 rounded-xl p-3 text-sm">
-        <p className="font-bold mb-1">🧪 باك تست على بيانات هذا الزوج ({r.candles} شمعة)</p>
-        {r.bt.trades === 0 ? <p className="text-gray-400 text-xs">ما طلعت صفقات.</p> : (
-          <p className="text-xs text-gray-300">
-            صفقات: {r.bt.trades} | نسبة النجاح: {r.bt.winRate.toFixed(0)}% | متوسط R: {r.bt.avgR.toFixed(2)} | Profit Factor: {f(r.bt.profitFactor)} | المجموع: {r.bt.totalR.toFixed(1)}R
-          </p>
-        )}
-        <p className="text-xs text-gray-500 mt-1">
-          {r.bt.trades < 20 ? "⚠️ العينة صغيرة، لا تعتمد عليها. " : ""}الأداء السابق ما يضمن المستقبل، ولا يشمل السبريد والانزلاق.
-        </p>
-      </div>
-
-      {r.news?.events?.length > 0 && (
-        <div className="bg-black/30 rounded-xl p-3 text-xs">
-          <p className="font-bold text-sm mb-1">📅 أخبار اقتصادية قوية قريبة</p>
-          {r.news.events.slice(0, 5).map((e: any, i: number) => (
-            <p key={i} className="text-gray-300">
-              {e.country} - {e.title} ({e.mins >= 0 ? `بعد ${e.mins} د` : `قبل ${-e.mins} د`}){e.forecast ? ` | متوقع: ${e.forecast}` : ""}
-            </p>
-          ))}
-        </div>
-      )}
-
-      {r.news?.headlines?.length > 0 && (
-        <div className="bg-black/30 rounded-xl p-3 text-xs">
-          <p className="font-bold text-sm mb-1">📰 آخر العناوين</p>
-          <div className="space-y-1">
-            {r.news.headlines.slice(0, 8).map((h: any, i: number) => (
-              <p key={i} className="text-gray-300">
-                {h.s > 0 ? "🟢" : h.s < 0 ? "🔴" : "⚪"} {h.title}
-              </p>
-            ))}
-          </div>
-          <p className="text-gray-500 mt-1">تحليل المشاعر بالكلمات المفتاحية، تقريبي.</p>
-        </div>
-      )}
     </div>
   );
 }
