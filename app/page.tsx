@@ -1,9 +1,26 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { PAIRS, STRAT_OPTIONS, analyze, type Analysis, type Pair } from "@/lib/analysis";
 
 const HTF: Record<string, string | null> = { "5M": "15M", "15M": "1H", "1H": "4H", "4H": "1D", "1D": null };
 const TFS: [string, string][] = [["5M", "⚡ 5 دقايق"], ["15M", "⚡ 15 دقيقة"], ["1H", "🚀 ساعة"], ["4H", "📈 4 ساعات"], ["1D", "📅 يومي"]];
+
+// MT5 Demo = OANDA على TradingView - نفس السعر
+const TV_SYMBOL: Record<string, string> = {
+  "XAU/USD": "OANDA:XAUUSD",
+  "EUR/USD": "OANDA:EURUSD",
+  "GBP/USD": "OANDA:GBPUSD",
+  "BTC/USD": "BINANCE:BTCUSDT",
+  "USD/JPY": "OANDA:USDJPY",
+};
+
+const TV_INTERVAL: Record<string, string> = {
+  "5M": "5",
+  "15M": "15",
+  "1H": "60",
+  "4H": "240",
+  "1D": "D",
+};
 
 type Full = Analysis & { news: any; source: string; blocked: string | null };
 
@@ -31,6 +48,70 @@ async function runAnalysis(pair: Pair, tf: string, strat: string): Promise<Full>
 
 const rank = (x: Full) => (x.type === "WAIT" ? -1 : x.strength);
 
+// --- شارت TradingView - نفس شارت MT5 ---
+function TradingViewChart({ pairVal, tf }: { pairVal: string; tf: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const load = () => {
+      if (!ref.current || !(window as any).TradingView) return;
+      ref.current.innerHTML = "";
+      const div = document.createElement("div");
+      div.style.height = "380px";
+      ref.current.appendChild(div);
+      new (window as any).TradingView.widget({
+        autosize: true,
+        symbol: TV_SYMBOL[pairVal] || "OANDA:XAUUSD",
+        interval: TV_INTERVAL[tf] || "15",
+        timezone: "Asia/Hebron",
+        theme: "dark",
+        style: "1",
+        locale: "ar",
+        toolbar_bg: "#131a2e",
+        enable_publishing: false,
+        hide_top_toolbar: false,
+        save_image: false,
+        container_id: div.id,
+        // بنعطيه id عشان يشتغل
+        container: div,
+      });
+      // TradingView بيحتاج container_id - بنحط id يدوي
+      div.id = "tv_" + Date.now();
+      // إعادة إنشاء بعد ما نحط id
+      new (window as any).TradingView.widget({
+        autosize: true,
+        symbol: TV_SYMBOL[pairVal] || "OANDA:XAUUSD",
+        interval: TV_INTERVAL[tf] || "15",
+        timezone: "Asia/Hebron",
+        theme: "dark",
+        style: "1",
+        locale: "ar",
+        container_id: div.id,
+      });
+    };
+
+    if (!(window as any).TradingView) {
+      const s = document.createElement("script");
+      s.src = "https://s3.tradingview.com/tv.js";
+      s.onload = load;
+      document.head.appendChild(s);
+    } else {
+      load();
+    }
+  }, [pairVal, tf]);
+
+  return (
+    <div className="bg-[#131a2e] rounded-2xl p-2 mt-4 overflow-hidden">
+      <div className="flex justify-between items-center px-2 py-1">
+        <span className="text-sm font-bold">📊 شارت لايف - مثل MT5 (OANDA)</span>
+        <span className="text-xs text-green-400">● LIVE</span>
+      </div>
+      <div ref={ref} className="w-full h-[380px] rounded-xl overflow-hidden" />
+      <p className="text-[11px] text-gray-500 text-center mt-1">الشارت من TradingView - OANDA = نفس سعر MT5 Demo، فرق 1-2$ بالكتير</p>
+    </div>
+  );
+}
+
 export default function Page() {
   const [pairVal, setPairVal] = useState("XAU/USD");
   const [tf, setTf] = useState("15M");
@@ -42,6 +123,21 @@ export default function Page() {
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [failed, setFailed] = useState(0);
+  const [livePrice, setLivePrice] = useState<number | null>(null);
+
+  // سعر لايف كل 10 ثواني - مثل MT5
+  useEffect(() => {
+    let stop = false;
+    const fetchPrice = async () => {
+      try {
+        const j = await getJSON(`/api/market?symbol=${encodeURIComponent(pairVal)}&tf=${tf}`);
+        if (!stop) setLivePrice(j.price);
+      } catch {}
+    };
+    fetchPrice();
+    const id = setInterval(fetchPrice, 10000);
+    return () => { stop = true; clearInterval(id); };
+  }, [pairVal, tf]);
 
   async function run(p = pairVal) {
     const pair = PAIRS.find((x) => x.value === p)!;
@@ -76,6 +172,13 @@ export default function Page() {
       <h1 className="text-2xl font-bold text-center">⚡ محلل التداول - بيانات حقيقية + أخبار</h1>
       <p className="text-gray-400 text-xs text-center mb-4">أداة تحليل فني، مو توصية مالية. التداول فيه مخاطرة خسارة رأس المال.</p>
 
+      {/* سعر لايف مثل MT5 */}
+      <div className="bg-[#131a2e] rounded-2xl p-3 text-center mb-3 border border-yellow-500/30">
+        <p className="text-xs text-gray-400">{pairVal} - سعر لايف (مطابق لـ MT5 Demo)</p>
+        <p className="text-3xl font-bold text-yellow-400">{livePrice ? livePrice.toFixed(2) : "جار التحميل..."}</p>
+        <p className="text-[11px] text-green-400">● LIVE - يتحدث كل 10 ثواني</p>
+      </div>
+
       <div className="bg-[#131a2e] p-4 rounded-2xl space-y-3">
         <select value={pairVal} onChange={(e) => setPairVal(e.target.value)} className="w-full bg-[#0a0f1e] border border-white/20 rounded-xl p-3">
           {PAIRS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
@@ -95,6 +198,9 @@ export default function Page() {
           {scanning ? `⏳ مسح ${progress}/${PAIRS.length}...` : `📡 امسح كل الأزواج (${PAIRS.length}) ورتّبها`}
         </button>
       </div>
+
+      {/* الشارت الجديد */}
+      <TradingViewChart pairVal={pairVal} tf={tf} />
 
       {err && <p className="text-red-400 text-center mt-3 text-sm">{err}</p>}
 
