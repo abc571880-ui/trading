@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 // إذا التحليل أعلى من MT5 بـ 20 نقطة (2 دولار) خليها -2
 // إذا أقل خليها +2
 // إذا مطابق خليها 0
-const XAU_OFFSET = -32.4;
+const XAU_OFFSET = -34.4;
 
 const TF: Record<string, { interval: string; granularity: number; mins: number; agg: number }> = {
   "5M": { interval: "5m", granularity: 300, mins: 5, agg: 1 },
