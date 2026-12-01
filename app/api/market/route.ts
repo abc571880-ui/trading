@@ -1,4 +1,4 @@
-// app/api/market/route.ts
+export const runtime = 'edge';
 import { NextResponse } from "next/server";
 import { PAIRS, type Candle } from "@/lib/analysis";
 
