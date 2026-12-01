@@ -1,4 +1,4 @@
-// app/api/news/route.ts
+export const runtime = 'edge';
 // أخبار من Google News RSS + تقويم اقتصادي (ForexFactory JSON). بدون مفاتيح.
 import { NextResponse } from "next/server";
 import { PAIRS } from "@/lib/analysis";
