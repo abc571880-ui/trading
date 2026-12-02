@@ -94,17 +94,20 @@ export default function Page() {
   const [livePrice, setLivePrice] = useState<number | null>(null);
 
   useEffect(() => {
-    let stop = false;
-    const fetchPrice = async () => {
-      try {
-        const j = await getJSON(`/api/market?symbol=${encodeURIComponent(pairVal)}&tf=${tf}`);
-        if (!stop) setLivePrice(j.price);
-      } catch {}
-    };
-    fetchPrice();
-    const id = setInterval(fetchPrice, 10000);
-    return () => { stop = true; clearInterval(id); };
-  }, [pairVal, tf]);
+  let alive = true;
+  const load = async () => {
+    try {
+      const res = await fetch(`/api/market?symbol=${symbol}&tf=${tf}`, { cache: "no-store" });
+      const data = await res.json();
+      if (!alive || !data.candles) return;
+      setCandles(data.candles);
+      setPrice(data.price);
+    } catch {}
+  };
+  load(); // أول مرة فوراً
+  const interval = setInterval(load, 2000); // وبعدين كل ثانيتين
+  return () => { alive = false; clearInterval(interval); };
+}, [symbol, tf]);
 
   async function run(p = pairVal) {
     const pair = PAIRS.find((x) => x.value === p)!;
