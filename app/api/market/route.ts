@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 // هاد الفرق الصغير بين Spot و MT5، عادة 0 - 2 دولار
 // جربيه 0 بالأول، وشوفي الفرق
-const XAU_OFFSET = 0;
+const XAU_OFFSET = -28.0;
 
 async function getSpotPrice(): Promise<number | null> {
   try {
