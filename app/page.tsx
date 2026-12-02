@@ -93,21 +93,20 @@ export default function Page() {
   const [failed, setFailed] = useState(0);
   const [livePrice, setLivePrice] = useState<number | null>(null);
 
+  // هاد هو التعديل - يحدث كل ثانيتين
   useEffect(() => {
-  let alive = true;
-  const load = async () => {
-    try {
-      const res = await fetch(`/api/market?symbol=${symbol}&tf=${tf}`, { cache: "no-store" });
-      const data = await res.json();
-      if (!alive || !data.candles) return;
-      setCandles(data.candles);
-      setPrice(data.price);
-    } catch {}
-  };
-  load(); // أول مرة فوراً
-  const interval = setInterval(load, 2000); // وبعدين كل ثانيتين
-  return () => { alive = false; clearInterval(interval); };
-}, [symbol, tf]);
+    let alive = true;
+    const load = async () => {
+      try {
+        const data = await getJSON(`/api/market?symbol=${encodeURIComponent(pairVal)}&tf=${tf}`);
+        if (!alive) return;
+        setLivePrice(data.price);
+      } catch {}
+    };
+    load();
+    const interval = setInterval(load, 2000);
+    return () => { alive = false; clearInterval(interval); };
+  }, [pairVal, tf]);
 
   async function run(p = pairVal) {
     const pair = PAIRS.find((x) => x.value === p)!;
@@ -144,7 +143,7 @@ export default function Page() {
       <div className="bg-[#131a2e] rounded-2xl p-3 text-center mb-3 border border-yellow-500/30">
         <p className="text-xs text-gray-400">{pairVal} - سعر لايف (مطابق لـ MT5 Demo)</p>
         <p className="text-3xl font-bold text-yellow-400">{livePrice ? livePrice.toFixed(2) : "جار التحميل..."}</p>
-        <p className="text-[11px] text-green-400">● LIVE - يتحدث كل 10 ثواني</p>
+        <p className="text-[11px] text-green-400">● LIVE - يتحدث كل ثانيتين</p>
       </div>
       <div className="bg-[#131a2e] p-4 rounded-2xl space-y-3">
         <select value={pairVal} onChange={(e) => setPairVal(e.target.value)} className="w-full bg-[#0a0f1e] border border-white/20 rounded-xl p-3">
