@@ -4,53 +4,28 @@ import { PAIRS, type Candle } from "@/lib/analysis";
 
 export const dynamic = "force-dynamic";
 
-// جربي هون - هاد الرقم هلأ بيأثر على كل المصادر
-const XAU_OFFSET = -26.0;
+// هاد الفرق الصغير بين Spot و MT5، عادة 0 - 2 دولار
+// جربيه 0 بالأول، وشوفي الفرق
+const XAU_OFFSET = 0;
 
-const TF: Record<string, { interval: string; granularity: number; mins: number; agg: number }> = {
-  "5M": { interval: "5m", granularity: 300, mins: 5, agg: 1 },
-  "15M": { interval: "15m", granularity: 900, mins: 15, agg: 1 },
-  "1H": { interval: "60m", granularity: 3600, mins: 60, agg: 1 },
-  "4H": { interval: "60m", granularity: 3600, mins: 240, agg: 4 },
-  "1D": { interval: "1d", granularity: 86400, mins: 1440, agg: 1 },
-};
-
-const COINBASE_MAP: Record<string, string> = {
-  "XAU/USD": "PAXG-USD",
-  "BTC/USD": "BTC-USD",
-  "EUR/USD": "EUR-USD",
-  "GBP/USD": "GBP-USD",
-};
-
-async function coinbaseCandles(product: string, granularity: number, agg: number): Promise<Candle[]> {
-  const end = new Date();
-  const start = new Date(end.getTime() - 8 * 24 * 60 * 60 * 1000);
-  const url = `https://api.exchange.coinbase.com/products/${product}/candles?granularity=${granularity}&start=${start.toISOString()}&end=${end.toISOString()}`;
-  const r = await fetch(url, { cache: "no-store", headers: { "User-Agent": "Mozilla/5.0" } });
-  if (!r.ok) throw new Error(`Coinbase ${r.status}`);
-  const j: any = await r.json();
-  let candles: Candle[] = j.map((k: any) => ({ t: k[0] * 1000, l: k[1], h: k[2], o: k[3], c: k[4] })).sort((a: Candle, b: Candle) => a.t - b.t);
-  if (agg > 1) {
-    const out: Candle[] = [];
-    for (let i = 0; i < candles.length; i += agg) {
-      const chunk = candles.slice(i, i + agg);
-      if (!chunk.length) continue;
-      out.push({ t: chunk[0].t, o: chunk[0].o, h: Math.max(...chunk.map(x => x.h)), l: Math.min(...chunk.map(x => x.l)), c: chunk[chunk.length - 1].c });
-    }
-    candles = out;
-  }
-  return candles;
-}
-
-async function coinbasePrice(product: string): Promise<number | null> {
+async function getSpotPrice(): Promise<number | null> {
   try {
-    const r = await fetch(`https://api.exchange.coinbase.com/products/${product}/ticker`, { cache: "no-store" });
+    // GoldPrice.org - سعر Spot الحقيقي، أقرب لـ MT5 من PAXG
+    const r = await fetch("https://data-asg.goldprice.org/dbXRates/USD", { cache: "no-store" });
     const j: any = await r.json();
-    return parseFloat(j.price);
-  } catch { return null; }
+    const xau = j?.items?.[0]?.currXAU;
+    if (xau) return parseFloat(xau);
+  } catch {}
+  try {
+    // بديل ثاني
+    const r2 = await fetch("https://api.metals.live/v1/spot", { cache: "no-store" });
+    const j2: any = await r2.json();
+    if (j2?.[0]?.gold) return parseFloat(j2[0].gold);
+  } catch {}
+  return null;
 }
 
-async function yahooFallback(sym: string, interval: string, range: string) {
+async function getYahooCandles(sym: string, interval: string, range: string) {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}&includePrePost=false`;
   const r = await fetch(url, { cache: "no-store", headers: { "User-Agent": "Mozilla/5.0" } });
   const j: any = await r.json();
@@ -65,46 +40,57 @@ async function yahooFallback(sym: string, interval: string, range: string) {
   return { candles, price: res.meta?.regularMarketPrice };
 }
 
-// هون السر - بنطبق الـ Offset على أي مصدر
-function applyOffset(candles: Candle[], price: number | null, symbol: string) {
-  if (symbol !== "XAU/USD") return { candles, price };
-  const newCandles = candles.map(c => ({ t: c.t, o: c.o + XAU_OFFSET, h: c.h + XAU_OFFSET, l: c.l + XAU_OFFSET, c: c.c + XAU_OFFSET }));
-  const newPrice = price !== null ? price + XAU_OFFSET : null;
-  return { candles: newCandles, price: newPrice };
-}
-
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const symbol = searchParams.get("symbol") || "";
   const tf = searchParams.get("tf") || "15M";
   const pair = PAIRS.find((p) => p.value === symbol);
-  const cfg = TF[tf];
-  if (!pair || !cfg) return NextResponse.json({ error: "زوج أو إطار غير مدعوم" }, { status: 400 });
+  if (!pair) return NextResponse.json({ error: "زوج غير مدعوم" }, { status: 400 });
+
+  const intervalMap: Record<string, string> = { "5M": "5m", "15M": "15m", "1H": "60m", "4H": "60m", "1D": "1d" };
+  const interval = intervalMap[tf] || "15m";
 
   try {
-    const product = COINBASE_MAP[symbol];
-    if (product) {
-      let candles = await coinbaseCandles(product, cfg.granularity, cfg.agg);
-      let livePrice = await coinbasePrice(product);
-      if (candles.length >= 30) {
-        const fixed = applyOffset(candles, livePrice, symbol);
-        const last = fixed.candles[fixed.candles.length - 1];
-        return NextResponse.json({ candles: fixed.candles.slice(-1500), price: fixed.price ?? last.c, source: `Coinbase + Offset ${XAU_OFFSET}`, stale: false, ageMin: 0 });
-      }
-    }
-  } catch {}
-
-  try {
+    // 1. جيب الشموع من Yahoo
+    let candles: Candle[] = [];
     for (const sym of (pair as any).yahoo || []) {
       try {
-        const { candles, price } = await yahooFallback(sym, cfg.interval, tf === "1D" ? "1y" : "5d");
-        if (candles.length < 30) continue;
-        const fixed = applyOffset(candles, price, symbol);
-        const last = fixed.candles[fixed.candles.length - 1];
-        return NextResponse.json({ candles: fixed.candles.slice(-1500), price: fixed.price ?? last.c, source: `Yahoo + Offset ${XAU_OFFSET}`, stale: false, ageMin: 0 });
+        const res = await getYahooCandles(sym, interval, tf === "1D" ? "1y" : "5d");
+        if (res.candles.length >= 30) { candles = res.candles; break; }
       } catch {}
     }
-  } catch {}
+    if (candles.length < 30) throw new Error("no candles");
 
-  return NextResponse.json({ error: `تعذر جلب بيانات ${symbol}` }, { status: 502 });
+    // 2. جيب السعر الحي من Spot
+    let livePrice: number | null = null;
+    if (symbol === "XAU/USD") {
+      livePrice = await getSpotPrice();
+    }
+    if (!livePrice) livePrice = candles[candles.length - 1].c;
+
+    // 3. زبط الشموع عشان تطابق السعر الحي - هاد هو السر
+    // منشوف فرق آخر شمعة عن السعر الحي، ومنحرك كل الشموع بنفس الفرق
+    // هيك الشارت بيضل شكله صح، بس آخر سعر بيطابق MT5
+    const lastClose = candles[candles.length - 1].c;
+    const shift = (livePrice + XAU_OFFSET) - lastClose;
+    
+    const fixedCandles = candles.map(c => ({
+      t: c.t,
+      o: c.o + shift,
+      h: c.h + shift,
+      l: c.l + shift,
+      c: c.c + shift,
+    }));
+
+    return NextResponse.json({
+      candles: fixedCandles.slice(-1500),
+      price: livePrice + XAU_OFFSET,
+      source: "GoldPrice Spot",
+      stale: false,
+      ageMin: 0
+    }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+
+  } catch (e) {
+    return NextResponse.json({ error: `تعذر جلب بيانات ${symbol}` }, { status: 502 });
+  }
 }
